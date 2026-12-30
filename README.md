@@ -85,6 +85,20 @@ uvicorn api:app --host 0.0.0.0 --port 8000
 
 > Run a single worker (the default — don't add `--workers`). Each worker loads its own copy of `BAAI/bge-m3` (~2 GB RAM), and the rate limiter keeps its counters in memory, so with multiple workers each one would enforce its own separate limit.
 
+## Recommendation tests
+
+Run these commands from the repository root in a Python 3.11+ virtual environment.
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+The tests use simulated embeddings, Qdrant results and Ollama responses. They run
+without downloaded models, Docker or running services. They check the current
+recommendation logic, including filtering, validation, fallback and retries.
+Measuring PKD accuracy requires a separate set of expert-reviewed examples.
+
 ## Environment variables
 
 | Variable | Description |
