@@ -90,8 +90,9 @@ def test_correction_uses_the_same_filtered_candidates_and_accepts_a_valid_main(e
     assert "55.10.Z" not in corrected_prompt
 
 
+@pytest.mark.parametrize("endpoint", ["/api/v1/recommend", "/api/recommend"])
 def test_api_and_cli_request_clarification_instead_of_promoting_additional_code(
-    engine, monkeypatch, capsys
+    engine, monkeypatch, capsys, endpoint
 ):
     monkeypatch.setattr(api, "Recommender", lambda: engine)
     engine.qdrant.query_points.return_value = SimpleNamespace(
@@ -103,7 +104,7 @@ def test_api_and_cli_request_clarification_instead_of_promoting_additional_code(
     }))
 
     with TestClient(api.app) as client:
-        reply = client.post("/api/recommend", json=ANSWERS)
+        reply = client.post(endpoint, json=ANSWERS)
 
     assert reply.status_code == 200
     result = reply.json()

@@ -60,7 +60,7 @@
 <script>
 import PkdCard from './components/PkdCard.vue'
 
-const API_URL = '/api/recommend'
+const API_URL = '/api/v1/recommend'
 
 export default {
   name: 'App',
