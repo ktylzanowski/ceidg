@@ -92,6 +92,11 @@ def build_query(answers: dict) -> str:
     return f"Działalność: {answers['main_description']}"
 
 
+def select_candidates(candidates: list[dict]) -> tuple[list[dict], bool]:
+    filtered = [c for c in candidates if c["score"] >= SCORE_THRESHOLD]
+    return (filtered, False) if filtered else (candidates[:FALLBACK_TOP_N], True)
+
+
 _TAG_RE = re.compile(r"<\s*/?\s*dzia[lł]alno[sś][cć]\s*>", re.IGNORECASE)
 
 
@@ -194,11 +199,11 @@ class Recommender:
         retry=retry_if_exception(_is_transient),
         reraise=True,
     )
-    async def _request_llm(self, prompt: str) -> dict:
+    async def _request_llm(self, prompt: str, *, system_prompt: str = SYSTEM_PROMPT) -> dict:
         response = await self.llm.chat(
             model=MODEL_LLM,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
             ],
             format="json",
@@ -208,10 +213,7 @@ class Recommender:
         return json.loads(response.message.content)
 
     async def ask_llm(self, answers: dict, candidates: list[dict]) -> dict:
-        filtered = [c for c in candidates if c["score"] >= SCORE_THRESHOLD]
-        low_confidence = not filtered
-        if low_confidence:
-            filtered = candidates[:FALLBACK_TOP_N]
+        filtered, low_confidence = select_candidates(candidates)
 
         prompt = build_user_prompt(answers, filtered)
         # Ponowienia po błędach połączenia dotyczą tylko bieżącego zapytania.
