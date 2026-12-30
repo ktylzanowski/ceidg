@@ -17,6 +17,15 @@ from config import (
 
 SCORE_THRESHOLD = 0.6  # minimalny score kandydata z Qdranta, żeby trafił do LLM
 FALLBACK_TOP_N = 5     # ilu najlepszych kandydatów dać LLM, gdy żaden nie przekroczy progu
+MAIN_CODE_CORRECTION = (
+    "\n\nPoprzednio wskazany kod główny był spoza listy kandydatów. "
+    "Przeanalizuj opis ponownie i wybierz kod główny wyłącznie z podanej listy. "
+    "Zwróć pełną odpowiedź JSON."
+)
+
+
+class InvalidMainCodeError(ValueError):
+    """Model wskazał kod główny spoza listy przekazanej w zapytaniu."""
 
 
 def _is_transient(e: BaseException) -> bool:
@@ -129,6 +138,8 @@ def postprocess(raw: dict, candidates: list[dict]) -> dict:
         raise ValueError(f"Niepoprawna struktura odpowiedzi LLM: {e}") from e
 
     descriptions = {c["code"]: c["description"] for c in candidates}
+    if validated.main.code not in descriptions:
+        raise InvalidMainCodeError("Kod główny spoza listy kandydatów")
 
     validated.additional = [
         c for c in validated.additional
@@ -142,22 +153,12 @@ def postprocess(raw: dict, candidates: list[dict]) -> dict:
             unique[c.code] = c
     validated.additional = list(unique.values())
 
-    if validated.main.code not in descriptions:
-        # Kod główny spoza listy kandydatów (zmyślony / ze starej klasyfikacji)
-        # — awansujemy najlepszy poprawny kod dodatkowy, a jeśli go nie ma, odrzucamy odpowiedź.
-        if not validated.additional:
-            raise ValueError(f"Kod główny {validated.main.code} spoza listy kandydatów")
-        best = max(validated.additional, key=lambda c: c.confidence)
-        validated.main = best
-        validated.additional = [c for c in validated.additional if c is not best]
-
     validated.additional = [c for c in validated.additional if c.code != validated.main.code]
 
     validated.main.description = descriptions[validated.main.code]
     for c in validated.additional:
         c.description = descriptions[c.code]
 
-    # Kod główny zostaje taki, jaki wybrał model — confidence służy tylko do kolejności dodatkowych.
     validated.additional.sort(key=lambda c: c.confidence, reverse=True)
 
     return validated.model_dump()
@@ -193,29 +194,46 @@ class Recommender:
         retry=retry_if_exception(_is_transient),
         reraise=True,
     )
-    async def ask_llm(self, answers: dict, candidates: list[dict]) -> dict:
-        filtered = [c for c in candidates if c["score"] >= SCORE_THRESHOLD]
-        low_confidence = not filtered
-        if low_confidence:
-            # Nic nie przekroczyło progu — dajemy modelowi najlepsze wyniki,
-            # ale oznaczamy odpowiedź jako niepewną.
-            filtered = candidates[:FALLBACK_TOP_N]
-
+    async def _request_llm(self, prompt: str) -> dict:
         response = await self.llm.chat(
             model=MODEL_LLM,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": build_user_prompt(answers, filtered)},
+                {"role": "user", "content": prompt},
             ],
             format="json",
             options={"temperature": 0},
         )
 
-        raw = json.loads(response.message.content)
-        result = postprocess(raw, filtered)
-        if "error" not in result:
-            result["low_confidence"] = low_confidence
-        return result
+        return json.loads(response.message.content)
+
+    async def ask_llm(self, answers: dict, candidates: list[dict]) -> dict:
+        filtered = [c for c in candidates if c["score"] >= SCORE_THRESHOLD]
+        low_confidence = not filtered
+        if low_confidence:
+            filtered = candidates[:FALLBACK_TOP_N]
+
+        prompt = build_user_prompt(answers, filtered)
+        # Ponowienia po błędach połączenia dotyczą tylko bieżącego zapytania.
+        for suffix in ("", MAIN_CODE_CORRECTION):
+            raw = await self._request_llm(prompt + suffix)
+            try:
+                result = postprocess(raw, filtered)
+            except InvalidMainCodeError:
+                continue
+            if "error" not in result:
+                result["low_confidence"] = low_confidence
+            return result
+
+        return {
+            "status": "needs_clarification",
+            "main": None,
+            "additional": [],
+            "message": (
+                "Nie udało się jednoznacznie ustalić kodu głównego. "
+                "Doprecyzuj, jaki rodzaj działalności będzie przeważający."
+            ),
+        }
 
     async def recommend(self, answers: dict) -> dict:
         candidates = await self.search_pkd(build_query(answers))

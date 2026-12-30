@@ -13,8 +13,8 @@ def print_result(result: dict):
     print("WYNIKI PKD")
     print("=" * 50)
 
-    if "error" in result:
-        print(f"\n{result['error']}")
+    if "error" in result or result.get("status") == "needs_clarification":
+        print(f"\n{result.get('error') or result['message']}")
         print("=" * 50 + "\n")
         return
 

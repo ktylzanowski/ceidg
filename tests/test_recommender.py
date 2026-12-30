@@ -1,7 +1,7 @@
 import pytest
 
 from errors import INVALID_DESCRIPTION_MESSAGE
-from recommender import build_user_prompt, postprocess
+from recommender import InvalidMainCodeError, build_user_prompt, postprocess
 
 
 CANDIDATES = [
@@ -96,7 +96,7 @@ def test_only_eligible_additional_codes_survive_in_descending_order():
     }
 
 
-def test_current_behavior_promotes_best_eligible_code_if_main_is_unknown():
+def test_unknown_main_is_rejected_even_with_high_confidence_additional_codes():
     raw = {
         "main": suggestion("99.99.X"),
         "additional": [
@@ -105,11 +105,8 @@ def test_current_behavior_promotes_best_eligible_code_if_main_is_unknown():
         ],
     }
 
-    result = postprocess(raw, CANDIDATES)
-
-    assert result["main"]["code"] == "56.21.Z"
-    assert result["main"]["description"] == "Katering okazjonalny"
-    assert [item["code"] for item in result["additional"]] == ["55.10.Z"]
+    with pytest.raises(InvalidMainCodeError):
+        postprocess(raw, CANDIDATES)
 
 
 def test_unknown_main_is_rejected_if_no_additional_code_qualifies():
@@ -118,7 +115,7 @@ def test_unknown_main_is_rejected_if_no_additional_code_qualifies():
         "additional": [suggestion("56.21.Z", confidence=0.699), suggestion("55.10.Z")],
     }
 
-    with pytest.raises(ValueError, match="spoza listy kandydatów"):
+    with pytest.raises(InvalidMainCodeError):
         postprocess(raw, CANDIDATES)
 
 

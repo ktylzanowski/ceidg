@@ -12,6 +12,13 @@ The user types a description of their business activity and the system:
 2. Searches for semantically similar PKD codes in the Qdrant vector database
 3. Sends the candidates to an LLM, which selects the best matching codes and generates justifications
 
+If the main code is outside the candidate list, the service asks the model to
+correct its answer once using the same candidates. If the second main code is
+also outside the list, `POST /api/recommend` returns HTTP 200 with
+`status: "needs_clarification"`, `main: null`, `additional: []` and a user-facing
+`message`. Clients should display the message and let the user revise the
+description. The service never promotes an additional code automatically.
+
 ## Stack
 
 - **Backend:** Python, FastAPI

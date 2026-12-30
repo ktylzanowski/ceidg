@@ -4,10 +4,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fastapi.testclient import TestClient
 from ollama import ResponseError
 from tenacity import wait_none
 
+import api
 import recommender
+from cli import print_result
 from errors import INVALID_DESCRIPTION_MESSAGE
 
 
@@ -21,7 +24,7 @@ def engine(monkeypatch):
     monkeypatch.setattr(recommender, "SentenceTransformer", Mock())
     monkeypatch.setattr(recommender, "AsyncQdrantClient", Mock(return_value=AsyncMock()))
     monkeypatch.setattr(recommender, "AsyncClient", Mock(return_value=AsyncMock()))
-    monkeypatch.setattr(recommender.Recommender.ask_llm.retry, "wait", wait_none())
+    monkeypatch.setattr(recommender.Recommender._request_llm.retry, "wait", wait_none())
     return recommender.Recommender()
 
 
@@ -71,14 +74,72 @@ def test_search_failure_stops_recommendation_before_calling_ollama(engine):
     engine.llm.chat.assert_not_awaited()
 
 
-def test_llm_cannot_return_a_candidate_filtered_out_before_the_prompt(engine):
+def test_correction_uses_the_same_filtered_candidates_and_accepts_a_valid_main(engine):
     candidates = [MATCH, {"code": "55.10.Z", "description": "Hotele", "score": 0.59}]
-    engine.llm.chat.return_value = recommendation("55.10.Z")
+    engine.llm.chat.side_effect = [recommendation("55.10.Z"), recommendation("56.11.Z")]
 
-    with pytest.raises(ValueError, match="spoza listy kandydatów"):
-        asyncio.run(engine.ask_llm(ANSWERS, candidates))
+    result = asyncio.run(engine.ask_llm(ANSWERS, candidates))
 
-    engine.llm.chat.assert_awaited_once()
+    assert result["main"]["code"] == "56.11.Z"
+    assert result["low_confidence"] is False
+    first, correction = engine.llm.chat.await_args_list
+    first_prompt = first.kwargs["messages"][1]["content"]
+    corrected_prompt = correction.kwargs["messages"][1]["content"]
+    assert corrected_prompt.startswith(first_prompt)
+    assert "spoza listy" in corrected_prompt[len(first_prompt):]
+    assert "55.10.Z" not in corrected_prompt
+
+
+def test_api_and_cli_request_clarification_instead_of_promoting_additional_code(
+    engine, monkeypatch, capsys
+):
+    monkeypatch.setattr(api, "Recommender", lambda: engine)
+    engine.qdrant.query_points.return_value = SimpleNamespace(
+        points=[SimpleNamespace(payload=MATCH, score=MATCH["score"])]
+    )
+    engine.llm.chat.return_value = response(json.dumps({
+        "main": {"code": "99.99.X", "justification": "Błędny kod"},
+        "additional": [{"code": "56.11.Z", "justification": "Pizzeria", "confidence": 1}],
+    }))
+
+    with TestClient(api.app) as client:
+        reply = client.post("/api/recommend", json=ANSWERS)
+
+    assert reply.status_code == 200
+    result = reply.json()
+    assert result["status"] == "needs_clarification"
+    assert result["main"] is None
+    assert result["additional"] == []
+    assert "Doprecyzuj" in result["message"]
+    assert engine.llm.chat.await_count == 2
+    engine.qdrant.query_points.assert_awaited_once()
+
+    print_result(result)
+    output = capsys.readouterr().out
+    assert result["message"] in output
+    assert "KOD GŁÓWNY" not in output
+
+
+def test_connection_error_during_correction_retries_only_the_correction(engine):
+    engine.llm.chat.side_effect = [
+        recommendation("99.99.X"), ConnectionError(), recommendation("99.99.X"),
+    ]
+
+    result = asyncio.run(engine.ask_llm(ANSWERS, [MATCH]))
+
+    assert result["status"] == "needs_clarification"
+    original, correction, retry = engine.llm.chat.await_args_list
+    assert correction != original
+    assert retry == correction
+
+
+def test_malformed_correction_remains_a_technical_error(engine):
+    engine.llm.chat.side_effect = [recommendation("99.99.X"), response("not JSON")]
+
+    with pytest.raises(json.JSONDecodeError):
+        asyncio.run(engine.ask_llm(ANSWERS, [MATCH]))
+
+    assert engine.llm.chat.await_count == 2
 
 
 def test_weak_matches_send_only_the_first_five_and_flag_the_result(engine):

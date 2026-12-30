@@ -14,7 +14,7 @@
           placeholder="np. Prowadzę sklep internetowy z elektroniką, zajmuję się sprzedażą i serwisem laptopów."
           rows="4"
           maxlength="1000"
-          @input="validationError = false; error = null"
+          @input="validationError = false; error = null; result = null"
         />
         <button @click="recommend" :disabled="loading || !description.trim()">
           <span v-if="loading" class="spinner" />
@@ -38,7 +38,13 @@
         </template>
       </div>
 
-      <div v-if="result" class="results">
+      <div v-if="result?.status === 'needs_clarification'" class="results" role="status">
+        <div class="warning">
+          <strong>Doprecyzuj opis działalności</strong><br>
+          {{ result.message }}
+        </div>
+      </div>
+      <div v-else-if="result" class="results">
         <div v-if="result.low_confidence" class="warning">
           <strong>Niepewne dopasowanie</strong><br>
           Nie znaleźliśmy kodów, które wyraźnie pasują do opisu. Poniższe propozycje traktuj ostrożnie —
