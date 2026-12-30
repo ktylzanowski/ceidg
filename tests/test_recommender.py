@@ -35,7 +35,7 @@ def test_confidence_accepts_fractions_and_percentages(value):
     assert result["additional"][0]["confidence"] == pytest.approx(0.85)
 
 
-@pytest.mark.parametrize("value", [-1, 101, "brak", None])
+@pytest.mark.parametrize("value", [-1, 101, "brak"])
 def test_rejects_invalid_confidence(value):
     raw = {"main": suggestion("56.11.Z", confidence=value)}
 
@@ -43,12 +43,22 @@ def test_rejects_invalid_confidence(value):
         postprocess(raw, CANDIDATES)
 
 
-def test_current_default_for_omitted_confidence_is_one():
-    raw = {"main": suggestion("56.11.Z"), "additional": [suggestion("56.21.Z")]}
+@pytest.mark.parametrize("fields", [{}, {"confidence": None}], ids=["omitted", "null"])
+def test_missing_confidence_keeps_main_and_skips_unrated_additional_codes(fields):
+    raw = {
+        "main": suggestion("56.11.Z", **fields),
+        "additional": [
+            suggestion("55.10.Z", **fields),
+            suggestion("56.21.Z", confidence=0.92),
+            suggestion("56.21.Z", **fields),
+        ],
+    }
 
     result = postprocess(raw, CANDIDATES)
 
-    assert result["additional"][0]["confidence"] == 1.0
+    assert result["main"]["confidence"] is None
+    assert [item["code"] for item in result["additional"]] == ["56.21.Z"]
+    assert result["additional"][0]["confidence"] == 0.92
 
 
 @pytest.mark.parametrize("optional", [{}, {"additional": None}, {"additional": [], "error": None}])
@@ -105,7 +115,7 @@ def test_current_behavior_promotes_best_eligible_code_if_main_is_unknown():
 def test_unknown_main_is_rejected_if_no_additional_code_qualifies():
     raw = {
         "main": suggestion("99.99.X"),
-        "additional": [suggestion("56.21.Z", confidence=0.699)],
+        "additional": [suggestion("56.21.Z", confidence=0.699), suggestion("55.10.Z")],
     }
 
     with pytest.raises(ValueError, match="spoza listy kandydatów"):

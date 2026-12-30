@@ -30,11 +30,13 @@ class PkdCode(BaseModel):
     code: str
     description: str = ""  # i tak nadpisywany opisem z bazy
     justification: str
-    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
     @field_validator("confidence", mode="before")
     @classmethod
     def _percent_to_fraction(cls, v):
+        if v is None:
+            return None
         # Małe modele potrafią podać confidence w procentach: 85 albo "85%".
         if isinstance(v, str):
             v = v.strip().rstrip("%")
@@ -130,7 +132,7 @@ def postprocess(raw: dict, candidates: list[dict]) -> dict:
 
     validated.additional = [
         c for c in validated.additional
-        if c.confidence >= 0.7 and c.code in descriptions
+        if c.confidence is not None and c.confidence >= 0.7 and c.code in descriptions
     ]
 
     # Ten sam kod zwrócony kilka razy — zostaje wpis z najwyższym confidence.
